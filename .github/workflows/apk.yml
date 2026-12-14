@@ -1,60 +1,124 @@
-name: Gerar APK
-
+name: Gerar APK nativo TV
 on:
   workflow_dispatch:
   push:
     branches: [main]
-
+    paths:
+      - '.github/workflows/apk.yml'
+      - 'native/**'
 permissions:
   contents: read
-
 concurrency:
   group: audiolivre-main-release
   cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Extrair projeto base
-        run: unzip -o AudioLivre-projeto.zip
-
-      - name: Aplicar atualização 0.5
-        run: |
-          python3 updates/v0.5.py
-          node --check AudioLivre/app/src/main/assets/filter.js
-          node --check AudioLivre/app/src/main/assets/playback.js
-
+      - name: Obter fonte SmartTube fixada
+        uses: actions/checkout@v4
+        with:
+          repository: yuliskov/SmartTube
+          ref: 53cc10240ccbaf03f5ad55f10163be3a9f6b3a09
+          path: native-source
+          submodules: recursive
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
-
-      - name: Compilar APK
-        working-directory: AudioLivre
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Renomear APK
-        run: cp AudioLivre/app/build/outputs/apk/debug/app-debug.apk AudioLivre.apk
-
-      - name: Disponibilizar APK
+          gradle-version: '7.5'
+      - name: Personalizar AudioLivre TV
+        working-directory: native-source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct, zlib
+          app=Path('smarttubetv')
+          common=Path('common/src/main/java/com/liskovsoft/smartyoutubetv2/common')
+          def replace(path,old,new):
+              s=path.read_text(encoding='utf-8')
+              if s.count(old)!=1: raise RuntimeError(f'Expected one match in {path}: {old}')
+              path.write_text(s.replace(old,new,1),encoding='utf-8')
+          replace(app/'build.gradle','applicationId "app.smarttube.fdroid"','applicationId "br.com.audiolivre.tv"')
+          for folder in (app/'src',Path('common/src')):
+              for p in folder.rglob('*'):
+                  if p.is_file() and p.suffix in ('.xml','.java','.kt'):
+                      s=p.read_text(encoding='utf-8')
+                      if 'app.smarttube.fdroid' in s:
+                          p.write_text(s.replace('app.smarttube.fdroid','br.com.audiolivre.tv'),encoding='utf-8')
+          replace(app/'build.gradle','versionName "32.97"','versionName "0.8-native"')
+          strings=app/'src/stfdroid/res/values/strings.xml'
+          s=strings.read_text(encoding='utf-8')
+          if 'SmartTube F-Droid' not in s: raise RuntimeError('Unexpected app label')
+          strings.write_text(s.replace('SmartTube F-Droid','Audio Livre TV'),encoding='utf-8')
+          data=common/'prefs/PlayerData.java'
+          replace(data,'mBackgroundMode = Helpers.parseInt(split, 7, PlayerEngine.BACKGROUND_MODE_DEFAULT);','mBackgroundMode = Helpers.parseInt(split, 7, PlayerEngine.BACKGROUND_MODE_SOUND);')
+          replace(data,'mSleepTimerHours = Helpers.parseFloat(split, 25, 0);','mSleepTimerHours = Helpers.parseFloat(split, 25, 4);')
+          def png(w,h):
+              rows=[]
+              for y in range(h):
+                  row=bytearray([0])
+                  for x in range(w):
+                      u=(x-w/2)/min(w,h);v=(y-h/2)/min(w,h)
+                      c=(15,18,24)
+                      if abs(u)<.38 and abs(v)<.26: c=(229,34,50)
+                      if -.105<=u<=.18 and abs(v)<=.17*(.18-u)/.285: c=(255,255,255)
+                      row.extend(c)
+                  rows.append(bytes(row))
+              def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+              return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows),9))+chunk(b'IEND',b'')
+          res=app/'src/stfdroid/res'
+          for name,w,h in [('app_icon',192,192),('app_icon_alt',192,192),('app_banner',320,180)]:
+              matches=list(res.glob('mipmap*/'+name+'.*'))
+              for p in matches:
+                  if p.suffix=='.png': p.write_bytes(png(w,h))
+              if not matches:
+                  p=res/'mipmap-nodpi'/(name+'.png')
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(png(w,h))
+          PY
+      - name: Compilar cliente nativo
+        working-directory: native-source
+        run: gradle :smarttubetv:assembleStfdroidDebug --no-daemon --stacktrace
+      - name: Validar e preparar APK universal
+        run: |
+          set -euo pipefail
+          apk="$(find native-source/smarttubetv/build/outputs/apk/stfdroid/debug -name '*universal*.apk' -type f -print -quit)"
+          test -n "$apk"
+          mkdir -p dist
+          cp "$apk" dist/AudioLivre.apk
+          cp native-source/LICENSE dist/LICENSE-SmartTube.txt
+          printf '%s\n' 'Audio Livre TV 0.8 — adaptação independente de SmartTube (MIT).' 'Fonte: https://github.com/yuliskov/SmartTube/tree/53cc10240ccbaf03f5ad55f10163be3a9f6b3a09' 'Build experimental, assinatura debug temporária. Não é o YouTube oficial.' 'Timer nativo: quatro horas sem interação; ajuste no menu do player.' > dist/ORIGEM.txt
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$signer" verify --verbose --print-certs dist/AudioLivre.apk
+          unzip -tq dist/AudioLivre.apk
+          (cd dist && sha256sum AudioLivre.apk > SHA256SUMS.txt)
+      - name: Salvar APK de teste
         uses: actions/upload-artifact@v4
         with:
-          name: AudioLivre-APK
-          path: AudioLivre.apk
+          name: AudioLivre-native-0.8
+          path: dist/
           if-no-files-found: error
-
-      - name: Atualizar APK na release existente
-        if: github.ref == 'refs/heads/main'
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AudioLivre-native-0.8
+          path: dist
+      - name: Publicar versão nativa experimental separada
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v0.3 AudioLivre.apk --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          if ! gh release view v0.8 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v0.8 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Audio Livre TV 0.8 — nativo (teste)" --prerelease --notes "Cliente nativo baseado no SmartTube. Compilado do código-fonte fixado. APK de teste; funcionamento no Fire TV ainda não validado. Instala separadamente da versão anterior."
+          fi
+          gh release upload v0.8 dist/* --clobber --repo "$GITHUB_REPOSITORY"
