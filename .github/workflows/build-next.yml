@@ -1,0 +1,51 @@
+name: Áudio Livre Next
+on:
+  push:
+    branches: [audiolivre-next]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: VrajeshShah/GeckoFlux
+          ref: 22b0f35d5e5e6a53d1e2d6cc9a56a7ada8f7ffdb
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: SDK Android
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Personalizar app
+        run: python3 scripts/customize.py upstream
+      - name: Compilar APK
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleYoutubeDebug
+      - name: Verificar assinatura
+        run: |
+          mkdir -p dist
+          APK=$(find upstream/app/build/outputs/apk/youtube/debug -name '*universal*.apk' -print -quit)
+          test -n "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          cp "$APK" dist/AudioLivre-Next.apk
+          cp upstream/LICENSE dist/LICENSE-GeckoFlux.txt
+          cd dist
+          sha256sum AudioLivre-Next.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AudioLivre-Next-APK
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
