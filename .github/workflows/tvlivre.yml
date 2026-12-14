@@ -1,6 +1,13 @@
 name: Gerar APK TV Livre
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tvlivre/app/**'
+      - 'tvlivre/settings.gradle'
+      - 'tvlivre/gradle.properties'
+      - '.github/workflows/tvlivre.yml'
 permissions:
   contents: read
 concurrency:
@@ -23,7 +30,7 @@ jobs:
           gradle-version: '8.9'
       - name: Compilar TV Livre
         working-directory: tvlivre
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
       - name: Validar APK
         run: |
           mkdir -p dist
