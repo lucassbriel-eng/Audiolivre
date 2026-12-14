@@ -17,20 +17,31 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Obter fonte SmartTube fixada
-        uses: actions/checkout@v4
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           repository: yuliskov/SmartTube
           ref: 53cc10240ccbaf03f5ad55f10163be3a9f6b3a09
           path: native-source
           submodules: recursive
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '7.5'
+      - name: Remover wrappers rejeitados e não utilizados
+        run: |
+          set -euo pipefail
+          rm -f native-source/gradle/wrapper/gradle-wrapper.jar
+          rm -f native-source/exoplayer-amzn-2.10.6/gradle/wrapper/gradle-wrapper.jar
+      - name: Validar wrappers restantes
+        uses: gradle/actions/wrapper-validation@v4
+      - name: Instalar Gradle oficial com verificação SHA-256
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --retry 3 https://services.gradle.org/distributions/gradle-7.5-bin.zip -o "$RUNNER_TEMP/gradle-7.5-bin.zip"
+          echo "cb87f222c5585bd46838ad4db78463a5c5f3d336e5e2b98dc7c0c586527351c2  $RUNNER_TEMP/gradle-7.5-bin.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle-7.5-bin.zip" -d "$RUNNER_TEMP/verified-gradle"
+          "$RUNNER_TEMP/verified-gradle/gradle-7.5/bin/gradle" --version
       - name: Personalizar AudioLivre TV
         working-directory: native-source
         run: |
@@ -83,7 +94,7 @@ jobs:
           PY
       - name: Compilar cliente nativo
         working-directory: native-source
-        run: gradle :smarttubetv:assembleStfdroidDebug --no-daemon --stacktrace
+        run: '"$RUNNER_TEMP/verified-gradle/gradle-7.5/bin/gradle" :smarttubetv:assembleStfdroidDebug --no-daemon --stacktrace'
       - name: Validar e preparar APK universal
         run: |
           set -euo pipefail
