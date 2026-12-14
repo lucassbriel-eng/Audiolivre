@@ -118,7 +118,7 @@ public class MainActivity extends Activity {
     String initial(String s){return s.isEmpty()?"TV":s.substring(0,Math.min(2,s.length())).toUpperCase(Locale.ROOT);}
     void play(Channel c){startActivity(new Intent(this,PlayerActivity.class).putExtra("name",c.name).putExtra("url",c.url).putExtra("mime",c.mime));}
     void sourceMenu(){
-        new AlertDialog.Builder(this).setTitle("Adicionar fonte autorizada").setItems(new String[]{"Importar arquivo M3U","Importar lista M3U por URL HTTPS","Adicionar transmissão HLS/DASH/MP4"},(d,i)->{
+        new AlertDialog.Builder(this).setTitle("Adicionar fonte autorizada").setItems(new String[]{"Importar M3U, STRM ou favoritos do Kodi","Importar lista M3U por URL HTTPS","Adicionar transmissão HLS/DASH/MP4"},(d,i)->{
             if(i==0){Intent it=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");startActivityForResult(it,PICK);}
             else if(i==1)urlDialog();else channelDialog();
         }).setNegativeButton("Cancelar",null).show();
@@ -137,7 +137,61 @@ public class MainActivity extends Activity {
         }).setNegativeButton("Cancelar",null).show();
     }
     boolean https(String s){try{URI u=new URI(s);return "https".equalsIgnoreCase(u.getScheme())&&u.getHost()!=null&&u.getUserInfo()==null;}catch(Exception e){return false;}}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=PICK||result!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();worker.execute(()->{try(InputStream in=getContentResolver().openInputStream(uri)){List<Channel> list=parse(read(in),null);runOnUiThread(()->merge(list));}catch(Exception e){runOnUiThread(()->toast("Não foi possível importar a lista M3U."));}});}
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=PICK||result!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();
+        worker.execute(()->{
+            try(InputStream in=getContentResolver().openInputStream(uri)){
+                String name="Canal importado";
+                try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+                    if(cursor!=null&&cursor.moveToFirst())name=cursor.getString(0);
+                }catch(Exception ignored){}
+                List<Channel> list=parseLocal(read(in),name);
+                runOnUiThread(()->merge(list));
+            }catch(Exception e){runOnUiThread(()->toast("Formato não compatível. Use M3U, STRM HTTPS ou favoritos XML com links diretos."));}
+        });
+    }
+    List<Channel> parseLocal(String raw,String filename)throws Exception{
+        String data=raw.replace("\uFEFF","").trim();
+        if(data.startsWith("#EXTM3U"))return parse(data,null);
+        if(filename.toLowerCase(Locale.ROOT).endsWith(".strm")){
+            // Do not execute Kodi commands, addon URLs, or embedded playback properties.
+            for(String line:data.split("\\r?\\n")){
+                String url=line.trim();
+                if(url.isEmpty()||url.startsWith("#"))continue;
+                if(!https(url))throw new IOException("Direct HTTPS stream required");
+                String name=filename.substring(0,filename.length()-5);
+                return Collections.singletonList(new Channel(name,"Kodi",url,streamMime(url)));
+            }
+            return Collections.emptyList();
+        }
+        if(data.startsWith("<")){
+            // XML is data only. Reject DTDs and never evaluate Kodi built-in commands.
+            if(data.toUpperCase(Locale.ROOT).contains("<!DOCTYPE")||data.toUpperCase(Locale.ROOT).contains("<!ENTITY"))throw new IOException("DTD not allowed");
+            org.xmlpull.v1.XmlPullParser p=android.util.Xml.newPullParser();
+            p.setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_DOCDECL,false);
+            p.setInput(new java.io.StringReader(data));
+            ArrayList<Channel> list=new ArrayList<>();
+            int event=p.getEventType();boolean rootSeen=false;
+            while(event!=org.xmlpull.v1.XmlPullParser.END_DOCUMENT){
+                if(event==org.xmlpull.v1.XmlPullParser.START_TAG){
+                    if(!rootSeen){rootSeen=true;if(!"favourites".equals(p.getName()))throw new IOException("Expected Kodi favourites");}
+                    else if(p.getDepth()==2&&"favourite".equals(p.getName())){
+                        String name=p.getAttributeValue(null,"name");
+                        String action=p.nextText().trim();
+                        if(action.startsWith("PlayMedia(\"")&&action.endsWith("\")"))action=action.substring(11,action.length()-2);
+                        if(name!=null&&!name.trim().isEmpty()&&https(action)&&!action.contains("|"))list.add(new Channel(name.trim(),"Kodi",action,streamMime(action)));
+                        if(list.size()>=1000)break;
+                    }
+                }
+                event=p.next();
+            }
+            return list;
+        }
+        throw new IOException("Unsupported catalog");
+    }
+    String streamMime(String url){String lower=url.toLowerCase(Locale.ROOT);return lower.contains(".m3u8")?"application/x-mpegURL":lower.contains(".mpd")?"application/dash+xml":"";}
     void importRemote(String url){
         toast("Importando lista…");
         worker.execute(()->{HttpURLConnection conn=null;try{
@@ -158,7 +212,7 @@ public class MainActivity extends Activity {
     }
     void merge(List<Channel> list){
         if(isFinishing()||isDestroyed())return;
-        if(list.isEmpty()){toast("Nenhum canal HTTPS válido encontrado.");return;}HashSet<String> seen=new HashSet<>();for(Channel c:channels)seen.add(c.url);
+        if(list.isEmpty()){toast("Nenhum canal HTTPS direto encontrado. Links plugin:// dependem do Kodi.");return;}HashSet<String> seen=new HashSet<>();for(Channel c:channels)seen.add(c.url);
         int n=0;for(Channel c:list){if(channels.size()>=1500)break;if(seen.add(c.url)){channels.add(c);n++;}}save();category="Todos";favoriteOnly=false;refresh();toast(n+" novos canais adicionados.");
     }
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
