@@ -76,11 +76,11 @@ public class MainActivity extends Activity {
         LinearLayout brand=column();brand.addView(text("TV Livre",28,TEXT,true));brand.addView(text("Sua TV, do seu jeito",13,MUTED,false));
         header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
         header.addView(action("+  Fonte",GREEN,BG,this::sourceMenu));
-        root.addView(header);gap(root,16);
+        root.addView(header);gap(root,12);
         LinearLayout hero=column();hero.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff164137,0xff182b43}));hero.setPadding(dp(16),dp(14),dp(16),dp(14));
         ((GradientDrawable)hero.getBackground()).setCornerRadius(dp(20));
         hero.addView(text("●  TV E STREAMING",12,GREEN,true));gap(hero,5);
-        hero.addView(text("Assista sem distrações",21,TEXT,true));gap(hero,3);
+        hero.addView(text("Sua programação ao vivo",21,TEXT,true));gap(hero,3);
         syncStatus=text("Catálogo disponível offline",13,MUTED,false);hero.addView(syncStatus);
         hero.setOnClickListener(v->sync(true));hero.setContentDescription("Atualizar catálogo de canais");
         root.addView(hero);gap(root,14);
@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
         LinearLayout nav=horizontal();
         allTab=action("▣  Canais",GREEN,BG,()->{favoriteOnly=false;category="Todos";refresh();});
         favTab=action("☆  Favoritos",CARD,TEXT,()->{favoriteOnly=true;category="Todos";refresh();});
-        nav.addView(allTab,new LinearLayout.LayoutParams(0,dp(50),1));View space=new View(this);nav.addView(space,new LinearLayout.LayoutParams(dp(8),1));nav.addView(favTab,new LinearLayout.LayoutParams(0,dp(50),1));root.addView(nav);
+        nav.addView(allTab,new LinearLayout.LayoutParams(0,dp(50),1));View space=new View(this);nav.addView(space,new LinearLayout.LayoutParams(dp(8),1));nav.addView(favTab,new LinearLayout.LayoutParams(0,dp(50),1));View sep=new View(this);nav.addView(sep,new LinearLayout.LayoutParams(dp(8),1));nav.addView(action("Guia",CARD,TEXT,this::guideMenu),new LinearLayout.LayoutParams(0,dp(50),1));root.addView(nav);
     }
     void load(){
         try{JSONArray a=new JSONArray(prefs.getString("channels","[]"));for(int i=0;i<a.length();i++){JSONObject j=a.getJSONObject(i);Channel c=new Channel(j.getString("name"),j.getString("group"),j.getString("url"),j.optString("mime"));c.id=j.optString("id");c.logo=j.optString("logo");c.source=j.optString("source");channels.add(c);}}catch(Exception ignored){}
@@ -223,6 +223,13 @@ public class MainActivity extends Activity {
     CatalogSupport.Programme current(Channel c){
         List<CatalogSupport.Programme> list=programmes.get(c.id);if(list==null)return null;
         long now=System.currentTimeMillis();for(CatalogSupport.Programme p:list)if(p.start<=now&&p.stop>now)return p;return null;
+    }
+    void guideMenu(){
+        ArrayList<Channel> available=new ArrayList<>();
+        for(Channel c:channels){List<CatalogSupport.Programme> p=programmes.get(c.id);if(p!=null&&!p.isEmpty())available.add(c);}
+        if(available.isEmpty()){new AlertDialog.Builder(this).setTitle("Guia de programação").setMessage("Nenhuma programação disponível. Configure o endereço XMLTV do provedor para visualizar os horários.").setPositiveButton("Configurar",(d,w)->epgDialog()).setNegativeButton("Fechar",null).show();return;}
+        String[] names=new String[available.size()];for(int i=0;i<names.length;i++)names[i]=available.get(i).name;
+        new AlertDialog.Builder(this).setTitle("Guia • Escolher canal").setItems(names,(d,i)->guide(available.get(i))).setNegativeButton("Fechar",null).show();
     }
     void guide(Channel c){
         List<CatalogSupport.Programme> list=programmes.get(c.id);StringBuilder b=new StringBuilder();
