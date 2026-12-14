@@ -1,6 +1,13 @@
 name: Gerar APK TV Livre
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tvlivre/app/**'
+      - 'tvlivre/settings.gradle'
+      - 'tvlivre/gradle.properties'
+      - '.github/workflows/tvlivre.yml'
 permissions:
   contents: read
 concurrency:
