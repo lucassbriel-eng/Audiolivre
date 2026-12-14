@@ -226,3 +226,93 @@ f.write_text(s,encoding="utf-8")
 edit(main/"assets/playback.js",[("now-lastPromptCheck>=2000","now-lastPromptCheck>=3500")])
 with (root/"README.md").open("a",encoding="utf-8") as f:
     f.write("\n## v0.6 – Fire TV\nMargem zero, tela inteira, zoom e modo de compatibilidade. Filtro de anúncios com menos trabalho no DOM e sem saltos repetitivos de vídeo. Qualidade automática sem limite fixo; 480p a 4K solicitados quando suportados. Compatibilidade e bloqueio experimental; teste físico pendente.\n")
+
+
+# v0.7: explicit TV canvas, safe bounds and removal of empty sponsored shelves.
+java=main/"java/br/com/audiolivre/MainActivity.java"
+edit(java,[
+('private int safePercent=0;','private int safePercent=2;'),
+('private boolean wideTv=false;','private boolean wideTv=true;'),
+('safePercent=getPreferences(MODE_PRIVATE).getInt("safePercentV6",0);','safePercent=getPreferences(MODE_PRIVATE).getInt("safePercentV7",2);'),
+('wideTv=getPreferences(MODE_PRIVATE).getBoolean("wideTvV6",false);','wideTv=getPreferences(MODE_PRIVATE).getBoolean("wideTvV7",true);'),
+('settings.setUseWideViewPort(tvLayout&&wideTv);\n        settings.setLoadWithOverviewMode(tvLayout&&wideTv);','settings.setUseWideViewPort(true);\n        settings.setLoadWithOverviewMode(true);'),
+('String[] modes={"Tela inteira — padrão","Modo de compatibilidade","Aumentar 10%","Diminuir 10%"};','String[] modes={"Ajuste automático 16:9 — padrão","Viewport do site (alternativa)","Aumentar 10%","Diminuir 10%","Diagnóstico da tela"};'),
+('if(i<2){wideTv=i==1;getPreferences(MODE_PRIVATE).edit().putBoolean("wideTvV6",wideTv).apply();applyTvViewport();web.setInitialScale(0);web.reload();}\n            else web.zoomBy(i==2?1.10f:0.9091f);','''if(i<2){wideTv=i==0;getPreferences(MODE_PRIVATE).edit().putBoolean("wideTvV7",wideTv).apply();applyTvViewport();if(documentStart)registerDocumentScript();web.setInitialScale(0);web.reload();}
+            else if(i<4)web.zoomBy(i==2?1.10f:0.9091f);
+            else web.evaluateJavascript("JSON.stringify({screen:[screen.width,screen.height],viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,visual:window.visualViewport?[visualViewport.width,visualViewport.height,visualViewport.scale]:null})",result->new android.app.AlertDialog.Builder(this).setTitle("Diagnóstico da tela").setMessage("Área do aplicativo: "+root.getWidth()+" x "+root.getHeight()+" px\\nÁrea do navegador: "+web.getWidth()+" x "+web.getHeight()+" px\\nDados da página: "+result+"\\n"+originalUa).setPositiveButton("OK",null).show());'''),
+('int x=root.getWidth()*safePercent/100,y=root.getHeight()*safePercent/100;','''int w=root.getWidth(),h=root.getHeight();
+        if(w<=0||h<=0)return;
+        int x=w*safePercent/100,y=h*safePercent/100;
+        // Keep a 16:9 layout inside the measured display, never stretch or crop.
+        int availableW=w-2*x,availableH=h-2*y;
+        int fitW=Math.min(availableW,Math.round(availableH*16f/9f));
+        int fitH=Math.min(availableH,Math.round(availableW*9f/16f));
+        x=(w-fitW)/2;y=(h-fitH)/2;'''),
+('getPreferences(MODE_PRIVATE).edit().putInt("safePercentV6",safePercent)','getPreferences(MODE_PRIVATE).edit().putInt("safePercentV7",safePercent)'),
+('scriptHandler=WebViewCompat.addDocumentStartJavaScript(web,"window.__audioLivreBackground="+background+";\\n"+script,','scriptHandler=WebViewCompat.addDocumentStartJavaScript(web,"window.__alFitTv="+(tv&&wideTv)+";window.__audioLivreBackground="+background+";\\n"+script,'),
+('if(!documentStart)v.evaluateJavascript("window.__audioLivreBackground="+background+";\\n"+script,null);','if(!documentStart)v.evaluateJavascript("window.__alFitTv="+(tv&&wideTv)+";window.__audioLivreBackground="+background+";\\n"+script,null);'),
+])
+edit(root/"app/build.gradle",[("versionCode 6; versionName '0.6'","versionCode 7; versionName '0.7'")])
+f=main/"assets/filter.js"
+s=f.read_text(encoding="utf-8")
+# Do not splice the feed response into an inconsistent shape. Hide known ad cards at layout level instead.
+s=s.replace("return pruneFeed(cleanPlayer(obj));","return cleanPlayer(obj);")
+s=s.replace("let data=pruneFeed(window[key]);","let data=window[key];").replace("data=pruneFeed(v);","data=v;")
+start=s.index("  try {\n    const key='ytInitialData';")
+end=s.index("  const adSelector=",start)
+s=s[:start]+s[end:]
+# Avoid pruning browse/search/next altogether; player response only.
+s=s.replace(r"/\/youtubei\/v1\/(?:player|browse|search|next)(?:[?]|$)/",r"/\/youtubei\/v1\/player(?:[?]|$)/")
+start=s.index("  const adRenderers=")
+end=s.index("  function cleanPlayer",start)
+s=s[:start]+s[end:]
+# Fixed viewport is installed before the TV app initializes, without spoofing dimensions or scaling the video element.
+layout=r'''  if(window.__alFitTv && /^\/tv(?:\/|$)/.test(location.pathname)){
+    function fitViewport(){
+      if(!document.head)return false;
+      let meta=document.querySelector('meta[name="viewport"]');
+      if(!meta){meta=document.createElement('meta');meta.name='viewport';document.head.appendChild(meta);}
+      const target='width=1280';
+      if(meta.content!==target)meta.content=target;
+      return true;
+    }
+    if(!fitViewport()){
+      const watch=new MutationObserver(()=>{if(fitViewport())watch.disconnect();});
+      watch.observe(document,{childList:true,subtree:true});
+    }
+    document.addEventListener('DOMContentLoaded',fitViewport,{once:true});
+  }
+'''
+s=s.replace("  const adKeys =",layout+"  const adKeys =",1)
+start=s.index("  // Text fallback for sponsored TV cards")
+end=s.index("  // Quality remains independent",start)
+s=s[:start]+r'''  // Remove the entire known advertising-only container, not its picture alone.
+  const shelfSelector='ytlr-masthead-renderer,ytlr-ad-shelf-renderer,ytlr-masthead-ad-renderer,ytlr-video-masthead-ad-v3-renderer,ytlr-tv-masthead-ad-renderer,ytlr-ad-slot-renderer,ytlr-ad-placement-renderer,ytlr-in-feed-ad-layout-renderer,ytlr-ad-tile-renderer,ytlr-promoted-video-renderer';
+  const cards='ytlr-tile-renderer,ytlr-video-renderer,ytlr-rich-item-renderer,ytlr-compact-video-renderer,ytlr-video-card-renderer,ytlr-video-tile-renderer,ytlr-grid-video-renderer';
+  const exactAd=/^(patrocinado|sponsored|an[uú]ncio|ad)(?:\s*[•·]|$)/i;
+  function collapseAd(el){
+    if(!el)return;
+    const target=el.closest(shelfSelector)||el.closest(cards);
+    if(!target||target.querySelector('video:not([paused])'))return;
+    target.style.setProperty('display','none','important');
+    const parent=target.parentElement;
+    // Collapse only a known ad-only parent, never a normal recommendations shelf.
+    if(parent&&parent.matches(shelfSelector))parent.style.setProperty('display','none','important');
+  }
+  function hideSponsored(){
+    if(!document.body||!/^\/tv(?:\/|$)/.test(location.pathname))return;
+    const v=document.querySelector('video');if(v&&!v.paused&&!v.ended)return;
+    for(const el of document.querySelectorAll(shelfSelector))collapseAd(el);
+    const labels=document.querySelectorAll('ytlr-ad-badge-renderer,ytlr-sponsored-badge-renderer,ytlr-badge-renderer,[aria-label="Patrocinado"],[aria-label="Sponsored"],[aria-label="Anúncio"]');
+    for(const el of labels){
+      const label=(el.getAttribute('aria-label')||el.textContent||'').trim();
+      if(exactAd.test(label))collapseAd(el);
+    }
+  }
+  document.addEventListener('DOMContentLoaded',hideSponsored,{once:true});
+  setInterval(hideSponsored,2500);
+'''+s[end:]
+# Preserve skip and mute logic; leave the video quality controls independent.
+f.write_text(s,encoding="utf-8")
+with (root/"README.md").open("a",encoding="utf-8") as f:
+    f.write("\n## v0.7 – Fire TV\nCanvas 16:9 com viewport de 1280 e ajuste de largura automático, 2% de margem inicial, zoom e diagnóstico no menu. A filtragem não modifica mais a estrutura do feed; anúncios conhecidos são ocultados no nível do contêiner. A compatibilidade do WebView e o desempenho real ainda precisam de teste físico.\n")
