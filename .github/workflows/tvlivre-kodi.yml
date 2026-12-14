@@ -28,8 +28,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y autoconf automake autopoint bison build-essential ccache curl flex gawk gettext git gperf lib32stdc++6 lib32z1 lib32z1-dev libcurl4-openssl-dev libtool nasm pkg-config python3 python3-pip rsync unzip wget zip zlib1g-dev
           df -h
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
       - name: Instalar SDK e NDK usados pelo Kodi 21
         run: |
+          command -v sdkmanager
           (set +o pipefail; yes | sdkmanager --licenses >/dev/null)
           sdkmanager 'platform-tools' 'platforms;android-34' 'build-tools;33.0.1' 'ndk;21.4.7075529'
       - name: Compilar motor real e validar APK
