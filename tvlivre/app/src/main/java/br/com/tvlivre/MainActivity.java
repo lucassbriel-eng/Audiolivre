@@ -145,14 +145,33 @@ public class MainActivity extends Activity {
     String initial(String s){return s.isEmpty()?"TV":s.substring(0,Math.min(2,s.length())).toUpperCase(Locale.ROOT);}
     void play(Channel c){startActivity(new Intent(this,PlayerActivity.class).putExtra("name",c.name).putExtra("url",c.url).putExtra("mime",c.mime));}
     void sourceMenu(){
-        new AlertDialog.Builder(this).setTitle("Adicionar fonte autorizada").setItems(new String[]{"Importar M3U, STRM ou favoritos do Kodi","Adicionar lista M3U com atualização automática","Adicionar transmissão HLS/DASH/MP4","Atualizar canais agora","Configurar guia XMLTV (EPG)","Gerenciar listas automáticas"},(d,i)->{
+        new AlertDialog.Builder(this).setTitle("Adicionar fonte autorizada").setItems(new String[]{"Importar M3U, STRM ou XML do Kodi","Adicionar catálogo M3U/XML automático","Adicionar transmissão HLS/DASH/MP4","Atualizar canais agora","Configurar guia XMLTV (EPG)","Gerenciar listas automáticas","Verificar repositório Kodi"},(d,i)->{
             if(i==0){Intent it=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");startActivityForResult(it,PICK);}
-            else if(i==1)urlDialog();else if(i==2)channelDialog();else if(i==3)sync(true);else if(i==4)epgDialog();else manageSources();
+            else if(i==1)urlDialog();else if(i==2)channelDialog();else if(i==3)sync(true);else if(i==4)epgDialog();else if(i==5)manageSources();else repositoryDialog();
         }).setNegativeButton("Cancelar",null).show();
     }
     EditText field(String hint){EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(true);return e;}
     void urlDialog(){
-        EditText e=field("https://provedor/lista.m3u");new AlertDialog.Builder(this).setTitle("Lista de canais").setMessage("Informe a URL HTTPS da lista M3U fornecida pelo seu provedor autorizado.").setView(e).setPositiveButton("Importar",(d,w)->{String u=e.getText().toString().trim();if(!https(u)){toast("Informe uma URL HTTPS válida.");return;}importRemote(u);}).setNegativeButton("Cancelar",null).show();
+        EditText e=field("https://provedor/lista.m3u");new AlertDialog.Builder(this).setTitle("Catálogo de canais").setMessage("Informe a URL HTTPS de uma lista M3U ou XML de transmissões diretas autorizadas.").setView(e).setPositiveButton("Importar",(d,w)->{String u=e.getText().toString().trim();if(!https(u)){toast("Informe uma URL HTTPS válida.");return;}importRemote(u);}).setNegativeButton("Cancelar",null).show();
+    }
+    void repositoryDialog(){
+        EditText e=field("https://repositório/");e.setText(prefs.getString("kodiRepository",""));
+        new AlertDialog.Builder(this).setTitle("Verificar repositório Kodi")
+            .setMessage("Reconhece páginas e manifestos de complementos. Não instala nem executa scripts. Para reprodução, use um catálogo com links diretos.")
+            .setView(e).setPositiveButton("Verificar",(d,w)->{
+                String u=e.getText().toString().trim();if(!https(u)){toast("URL HTTPS inválida.");return;}
+                toast("Verificando repositório…");
+                worker.execute(()->{try{
+                    String result=KodiCatalog.inspect(CatalogSupport.text(CatalogSupport.fetch(u,2*1024*1024)));
+                    runOnUiThread(()->{if(isFinishing()||isDestroyed())return;prefs.edit().putString("kodiRepository",u).apply();new AlertDialog.Builder(this).setTitle("Resultado da verificação").setMessage(result).setPositiveButton("Fechar",null).show();});
+                }catch(Exception ex){runOnUiThread(()->{if(!isDestroyed())toast("Não foi possível identificar o repositório.");});}});
+            }).setNegativeButton("Cancelar",null).show();
+    }
+    List<Channel> parseRemoteCatalog(String data,String base)throws Exception{
+        String trimmed=data.replace("\uFEFF","").trim();
+        if(trimmed.startsWith("#EXTM3U"))return parse(trimmed,base);
+        if(trimmed.startsWith("<"))return KodiCatalog.parse(trimmed,base);
+        throw new IOException("Catálogo não compatível");
     }
     void channelDialog(){
         LinearLayout form=column();form.setPadding(dp(20),0,dp(20),0);EditText n=field("Nome do canal"),g=field("Categoria"),u=field("https://…/stream.m3u8");form.addView(n);form.addView(g);form.addView(u);
@@ -176,7 +195,7 @@ public class MainActivity extends Activity {
                 }catch(Exception ignored){}
                 List<Channel> list=parseLocal(read(in),name);
                 runOnUiThread(()->merge(list));
-            }catch(Exception e){runOnUiThread(()->toast("Formato não compatível. Use M3U, STRM HTTPS ou favoritos XML com links diretos."));}
+            }catch(Exception e){runOnUiThread(()->toast("Formato não compatível. Use M3U, STRM ou XML com links diretos HTTPS."));}
         });
     }
     List<Channel> parseLocal(String raw,String filename)throws Exception{
@@ -194,6 +213,7 @@ public class MainActivity extends Activity {
             return Collections.emptyList();
         }
         if(data.startsWith("<")){
+            if(!"favourites".equals(KodiCatalog.document(data).getDocumentElement().getTagName()))return KodiCatalog.parse(data,null);
             // XML is data only. Reject DTDs and never evaluate Kodi built-in commands.
             if(data.toUpperCase(Locale.ROOT).contains("<!DOCTYPE")||data.toUpperCase(Locale.ROOT).contains("<!ENTITY"))throw new IOException("DTD not allowed");
             org.xmlpull.v1.XmlPullParser p=android.util.Xml.newPullParser();
@@ -279,7 +299,7 @@ public class MainActivity extends Activity {
         List<String> snapshot=new ArrayList<>(sources);String epgUrl=prefs.getString("epgUrl","");
         worker.execute(()->{
             Map<String,List<Channel>> updates=new LinkedHashMap<>();int failures=0;
-            for(String u:snapshot){try{List<Channel> list=parse(CatalogSupport.text(CatalogSupport.fetch(u,2*1024*1024)),u);if(list.isEmpty())throw new IOException();updates.put(u,list);}catch(Exception e){failures++;}}
+            for(String u:snapshot){try{List<Channel> list=parseRemoteCatalog(CatalogSupport.text(CatalogSupport.fetch(u,2*1024*1024)),u);if(list.isEmpty())throw new IOException();updates.put(u,list);}catch(Exception e){failures++;}}
             Map<String,List<CatalogSupport.Programme>> guide=null;byte[] guideBytes=null;
             if(!epgUrl.isEmpty()){try{guideBytes=CatalogSupport.fetch(epgUrl,16*1024*1024);guide=CatalogSupport.epg(guideBytes);}catch(Exception e){failures++;}}
             final Map<String,List<CatalogSupport.Programme>> result=guide;final byte[] data=guideBytes;final int errors=failures;
@@ -295,10 +315,10 @@ public class MainActivity extends Activity {
     void importRemote(String url){
         toast("Importando lista…");
         worker.execute(()->{try{
-            List<Channel> list=parse(CatalogSupport.text(CatalogSupport.fetch(url,2*1024*1024)),url);
+            List<Channel> list=parseRemoteCatalog(CatalogSupport.text(CatalogSupport.fetch(url,2*1024*1024)),url);
             if(list.isEmpty())throw new IOException();
             runOnUiThread(()->{if(isDestroyed())return;sources.add(url);applySource(url,list);save();category="Todos";favoriteOnly=false;refresh();toast("Lista adicionada com atualização automática.");});
-        }catch(Exception e){runOnUiThread(()->toast("Falha ao importar. Verifique a URL e a conexão."));}});
+        }catch(Exception e){runOnUiThread(()->toast("Catálogo indisponível ou sem links diretos. Para página Kodi, use Verificar repositório."));}});
     }
     String read(InputStream in)throws IOException{
         if(in==null)throw new IOException();ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] chunk=new byte[8192];int n;while((n=in.read(chunk))!=-1){if(b.size()+n>2*1024*1024)throw new IOException("Lista muito grande");b.write(chunk,0,n);}return new String(b.toByteArray(),StandardCharsets.UTF_8);
