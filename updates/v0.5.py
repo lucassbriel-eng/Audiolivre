@@ -70,38 +70,38 @@ with (root/"README.md").open("a",encoding="utf-8") as f:
 """)
 
 
-# v0.6: independent TV viewport settings and lighter player processing.
-edit(main/"java/br/com/audiolivre/MainActivity.java",[
+# v0.6: full screen, selectable quality, lighter filtering
+java=main/"java/br/com/audiolivre/MainActivity.java"
+edit(java,[
 ('private int safePercent=5;', '''private int safePercent=0;
     private boolean wideTv=false;
-    private int tvTextZoom=100;
-    private String tvQuality="hd720";
+    private String tvQuality="auto";
     private View fullVideo;
     private WebChromeClient.CustomViewCallback fullVideoCallback;'''),
 ('safePercent=getPreferences(MODE_PRIVATE).getInt("safePercent",5);','''safePercent=getPreferences(MODE_PRIVATE).getInt("safePercentV6",0);
         wideTv=getPreferences(MODE_PRIVATE).getBoolean("wideTvV6",false);
-        tvTextZoom=getPreferences(MODE_PRIVATE).getInt("tvTextZoomV6",100);
-        tvQuality=getPreferences(MODE_PRIVATE).getString("tvQualityV6","hd720");'''),
-('if(tv){s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);s.setTextZoom(100);s.setSupportZoom(false);web.setInitialScale(0);','if(tv){applyTvViewport();s.setSupportZoom(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);web.setInitialScale(0);'),
+        tvQuality=getPreferences(MODE_PRIVATE).getString("tvQualityV6","auto");'''),
+('s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);s.setTextZoom(100);s.setSupportZoom(false);','applyTvViewport();s.setTextZoom(100);s.setSupportZoom(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);'),
+('if(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING))','if(!tv && androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING))'),
 ('    private void applyTvMargins(){','''    private void applyTvViewport(){
         if(!tv||web==null)return;
         WebSettings settings=web.getSettings();
         settings.setUseWideViewPort(tvLayout&&wideTv);
         settings.setLoadWithOverviewMode(tvLayout&&wideTv);
-        settings.setTextZoom(tvTextZoom);
     }
     private void showTvSizing(){
-        String[] modes={"Tela inteira (padrão)","Modo de compatibilidade","Aumentar 10%","Diminuir 10%","Texto 100%","Texto 115%"};
+        String[] modes={"Tela inteira — padrão","Modo de compatibilidade","Aumentar 10%","Diminuir 10%"};
         new android.app.AlertDialog.Builder(this).setTitle("Tamanho da interface").setItems(modes,(d,i)->{
             if(i<2){wideTv=i==1;getPreferences(MODE_PRIVATE).edit().putBoolean("wideTvV6",wideTv).apply();applyTvViewport();web.setInitialScale(0);web.reload();}
-            else if(i<4){web.zoomBy(i==2?1.10f:0.9091f);}
-            else {tvTextZoom=i==4?100:115;getPreferences(MODE_PRIVATE).edit().putInt("tvTextZoomV6",tvTextZoom).apply();applyTvViewport();}
+            else web.zoomBy(i==2?1.10f:0.9091f);
         }).setNegativeButton("Voltar",null).show();
     }
     private void showTvQuality(){
-        String[] labels={"480p — mais leve","720p — recomendado","Automática — player decide"};
-        new android.app.AlertDialog.Builder(this).setTitle("Qualidade de reprodução").setSingleChoiceItems(labels,"large".equals(tvQuality)?0:"hd720".equals(tvQuality)?1:2,(d,i)->{
-            tvQuality=new String[]{"large","hd720","auto"}[i];getPreferences(MODE_PRIVATE).edit().putString("tvQualityV6",tvQuality).apply();
+        String[] labels={"Automática — sem limite fixo","480p","720p — HD","1080p — Full HD","1440p — QHD","2160p — 4K"};
+        String[] qualities={"auto","large","hd720","hd1080","hd1440","hd2160"};
+        int selected=Math.max(0,java.util.Arrays.asList(qualities).indexOf(tvQuality));
+        new android.app.AlertDialog.Builder(this).setTitle("Qualidade do vídeo (se disponível)").setSingleChoiceItems(labels,selected,(d,i)->{
+            tvQuality=qualities[i];getPreferences(MODE_PRIVATE).edit().putString("tvQualityV6",tvQuality).apply();
             web.evaluateJavascript("if(window.__alSetQuality)window.__alSetQuality('"+tvQuality+"');",null);
             d.dismiss();
         }).setNegativeButton("Voltar",null).show();
@@ -119,14 +119,14 @@ edit(main/"java/br/com/audiolivre/MainActivity.java",[
     }
     @Override public void onWindowFocusChanged(boolean hasFocus){super.onWindowFocusChanged(hasFocus);if(hasFocus)immersive();}
     private void applyTvMargins(){'''),
-('setUserAgentString(originalUa);setCursorMode(true);web.loadUrl("https://m.youtube.com/results?search_query="+Uri.encode(q));','setUserAgentString(originalUa);applyTvViewport();setCursorMode(true);web.loadUrl("https://m.youtube.com/results?search_query="+Uri.encode(q));'),
+('setUserAgentString(originalUa);setCursorMode(true);','setUserAgentString(originalUa);applyTvViewport();setCursorMode(true);'),
 ('setUserAgentString(tvLayout?tvUa():originalUa);setCursorMode(!tvLayout);','setUserAgentString(tvLayout?tvUa():originalUa);applyTvViewport();setCursorMode(!tvLayout);'),
 (' "Ajustar bordas da TV", "Pesquisar (alternativa)", "Fechar aplicativo"};', ' "Ajustar bordas da TV", "Pesquisar (alternativa)", "Tamanho da interface", "Qualidade do vídeo", "Fechar aplicativo"};'),
 ('new String[]{"Sem margem","3%","5% (recomendado)","8%"},safePercent==0?0:safePercent==3?1:safePercent==8?3:2,(dlg,idx)->{safePercent=new int[]{0,3,5,8}[idx];getPreferences(MODE_PRIVATE).edit().putInt("safePercent",safePercent).apply();','new String[]{"Tela inteira (0%)","Margem de 2%","Margem de 4%","Margem de 6%"},safePercent==0?0:safePercent==2?1:safePercent==4?2:3,(dlg,idx)->{safePercent=new int[]{0,2,4,6}[idx];getPreferences(MODE_PRIVATE).edit().putInt("safePercentV6",safePercent).apply();'),
 ('case 7:disableBackground();finish();break;', 'case 7:showTvSizing();break;\n            case 8:showTvQuality();break;\n            case 9:disableBackground();finish();break;'),
 ('web.setWebChromeClient(new WebChromeClient());','''web.setWebChromeClient(new WebChromeClient(){
             @Override public void onShowCustomView(View view, CustomViewCallback callback){
-                if(!tv||fullVideo!=null){callback.onCustomViewHidden();return;}
+                if(fullVideo!=null){callback.onCustomViewHidden();return;}
                 fullVideo=view;fullVideoCallback=callback;
                 getWindow().addContentView(view,new FrameLayout.LayoutParams(-1,-1));
                 view.setBackgroundColor(Color.BLACK);view.setFocusable(true);view.requestFocus();immersive();
@@ -136,18 +136,19 @@ edit(main/"java/br/com/audiolivre/MainActivity.java",[
 ('@Override public void onBackPressed(){if(web!=null','@Override public void onBackPressed(){if(fullVideo!=null){hideFullVideo();return;}if(web!=null'),
 ('@Override protected void onDestroy(){screenHandler.removeCallbacks','@Override protected void onDestroy(){hideFullVideo();screenHandler.removeCallbacks'),
 ('||path.equals("/get_midroll_info")',''),
-('if(tv){applyTvViewport();','if(tv){s.setCacheMode(WebSettings.LOAD_DEFAULT);applyTvViewport();'),
-('if(!documentStart)v.evaluateJavascript("window.__audioLivreBackground="+background+";\\n"+script,null); applyBackground();','if(!documentStart)v.evaluateJavascript("window.__audioLivreBackground="+background+";\\n"+script,null); applyBackground(); if(tv)v.evaluateJavascript("if(window.__alSetQuality)window.__alSetQuality(\\'"+tvQuality+"\\');",null);'.replace("\\'","'")),
+(' applyBackground();}\n        });',' applyBackground();if(tv)v.evaluateJavascript("if(window.__alSetQuality)window.__alSetQuality(\\\'"+tvQuality+"\\\');",null);}\n        });'.replace("\\'","'")),
 ])
 edit(root/"app/build.gradle",[("versionCode 5; versionName '0.5'","versionCode 6; versionName '0.6'")])
 edit(main/"AndroidManifest.xml",[('android:allowBackup="false"','android:allowBackup="false" android:hardwareAccelerated="true"')])
-filter_path=main/"assets/filter.js"
-edit(filter_path,[
-("  const adKeys = ['adPlacements','playerAds','adSlots'];",'''  const adKeys = ['adPlacements','playerAds','adSlots'];
-  const feedKeys=['adSlotRenderer','adPlacementRenderer','displayAdRenderer','promotedSparklesWebRenderer','promotedSparklesTextSearchRenderer','promotedVideoRenderer','videoMastheadAdV3Renderer','mastheadAdRenderer','tvMastheadAdRenderer','tvAdRenderer','inFeedAdLayoutRenderer','inStreamAdLayoutRenderer','adLayoutRenderer','companionAdRenderer','adSlotViewModel','adPlacementViewModel'];
-  const adFields=new Set(adKeys.concat(feedKeys));
-  const adObjectFields=new Set(feedKeys);
-  const adPattern=new RegExp('"(' + adKeys.concat(feedKeys).join('|') + ')"\\\\s*:');
+
+# Replace hot global JSON parsing and broad DOM observation with a scoped filter.
+f=main/"assets/filter.js"
+s=f.read_text(encoding="utf-8")
+start=s.index("  const parse=JSON.parse;")
+end=s.index("  try {\n    const proto=",start)
+s=s[:start]+s[end:]
+s=s.replace("  const adKeys = ['adPlacements','playerAds','adSlots'];",'''  const adKeys = ['adPlacements','playerAds','adSlots'];
+  const adRenderers=new Set(['adSlotRenderer','adPlacementRenderer','displayAdRenderer','promotedSparklesWebRenderer','promotedSparklesTextSearchRenderer','promotedVideoRenderer','videoMastheadAdV3Renderer','mastheadAdRenderer','tvMastheadAdRenderer','tvAdRenderer','inFeedAdLayoutRenderer','adLayoutRenderer','companionAdRenderer','adSlotViewModel','adPlacementViewModel']);
   function pruneFeed(root){
     if(!root||typeof root!=='object')return root;
     const stack=[root];let budget=18000;
@@ -155,108 +156,73 @@ edit(filter_path,[
       const obj=stack.pop();
       if(Array.isArray(obj)){
         for(let i=obj.length-1;i>=0;i--){
-          const item=obj[i];
-          if(item&&typeof item==='object'){
-            if(Object.keys(item).some(k=>adObjectFields.has(k)))obj.splice(i,1);
-            else stack.push(item);
-          }
+          const item=obj[i];if(!item||typeof item!=='object')continue;
+          if(Object.keys(item).some(k=>adRenderers.has(k)))obj.splice(i,1);else stack.push(item);
         }
-      }else{
-        for(const k of Object.keys(obj)){
-          if(adFields.has(k)){delete obj[k];continue;}
-          if(obj[k]&&typeof obj[k]==='object')stack.push(obj[k]);
-        }
+      }else for(const k of Object.keys(obj)){
+        if(adRenderers.has(k)){delete obj[k];continue;}
+        if(obj[k]&&typeof obj[k]==='object')stack.push(obj[k]);
       }
     }
     return root;
-  }'''),
-("""    if(result && typeof result==='object' && (result.playabilityStatus || result.playerResponse)) {
-      try{cleanPlayer(result);}catch(_){}
-    }""","""    if(result && typeof result==='object') {
-      try{
-        if(result.playabilityStatus||result.playerResponse)cleanPlayer(result);
-        if(typeof text==='string'&&adPattern.test(text))pruneFeed(result);
-      }catch(_){}
-    }"""),
-("""      if(!/\\/youtubei\\/v1\\/player(?:[?]|$)/.test(this.url||''))return promise;
-      return promise.then(obj=>{try{return cleanPlayer(obj);}catch(_){return obj;}});""","""      if(!/\\/youtubei\\/v1\\/(?:player|browse|search|next)(?:[?]|$)/.test(this.url||''))return promise;
-      return promise.then(obj=>{try{return pruneFeed(cleanPlayer(obj));}catch(_){return obj;}});"""),
-("  const adSelector=","""  try{
+  }''')
+s=s.replace(r"/\/youtubei\/v1\/player(?:[?]|$)/",r"/\/youtubei\/v1\/(?:player|browse|search|next)(?:[?]|$)/")
+s=s.replace("return cleanPlayer(obj);","return pruneFeed(cleanPlayer(obj));")
+s=s.replace("  const adSelector=",'''  try {
     const key='ytInitialData';let data=pruneFeed(window[key]);
     const desc=Object.getOwnPropertyDescriptor(window,key);
     if(!desc||desc.configurable)Object.defineProperty(window,key,{configurable:true,enumerable:true,get(){return data;},set(v){try{data=pruneFeed(v);}catch(_){data=v;}}});
   }catch(_){}
-  const adSelector="""),
-("ytlr-promoted-sparkles-web-renderer';","ytlr-promoted-sparkles-web-renderer,ytlr-ad-slot-renderer,ytlr-ad-placement-renderer,ytlr-video-masthead-ad-v3-renderer,ytlr-masthead-ad-renderer,ytlr-tv-masthead-ad-renderer,ytlr-promoted-video-renderer,ytlr-in-feed-ad-layout-renderer,ytlr-companion-ad-renderer,yt-ad-slot-renderer,yt-video-masthead-ad-v3-renderer,yt-masthead-ad-renderer,ytd-video-masthead-ad-v3-renderer,#masthead-ad';"),
-("  window.__alAdShowing=()=>adMarkers().length>0;","  let adActive=false;\n  window.__alAdShowing=()=>adActive;"),
-("let muted=null,mask=null,lastSkip=0,lastSeek=0;","let muted=null,mask=null,lastSkip=0;"),
-("    const markers=adMarkers();","    const markers=adMarkers();adActive=markers.length>0;"),
-("    if(v&&now-lastSeek>1200&&Number.isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-.25){lastSeek=now;try{v.currentTime=v.duration-.1;}catch(_){}}","    // Do not repeatedly seek a video: that causes rebuffering and may jump the actual content."),
-("""  let pending=false;
-  function schedule(){if(pending)return;pending=true;setTimeout(()=>{pending=false;filter();},80);}
-  function observe(){
-    style();if(!document.documentElement)return;
-    const related=adSelector+','+skipSelector;
-    new MutationObserver(records=>{
-      if(muted){schedule();return;}
-      for(const r of records){
-        if(r.type==='attributes'){
-          const e=r.target;if(e.matches&&(e.matches(related)||e.classList.contains('html5-video-player'))){schedule();return;}
-        }else for(const e of r.addedNodes){if(e.nodeType===1&&(e.matches(related)||e.querySelector(related))){schedule();return;}}
-      }
-    }).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','aria-disabled','disabled']});
-    filter();
+  const adSelector=''')
+s=s.replace("ytlr-promoted-sparkles-web-renderer';","ytlr-promoted-sparkles-web-renderer,ytlr-ad-slot-renderer,ytlr-ad-placement-renderer,ytlr-video-masthead-ad-v3-renderer,ytlr-masthead-ad-renderer,ytlr-tv-masthead-ad-renderer,ytlr-promoted-video-renderer,ytlr-in-feed-ad-layout-renderer,ytlr-companion-ad-renderer,yt-ad-slot-renderer,yt-video-masthead-ad-v3-renderer,yt-masthead-ad-renderer,ytd-video-masthead-ad-v3-renderer,#masthead-ad';")
+s=s.replace("window.__alAdShowing=()=>adMarkers().length>0;","let adActive=false;window.__alAdShowing=()=>adActive;")
+s=s.replace("const markers=adMarkers();","const markers=adMarkers();adActive=markers.length>0;")
+s=s.replace("lastSkip=0,lastSeek=0","lastSkip=0")
+s="\n".join(line for line in s.split("\n") if "now-lastSeek" not in line)
+start=s.index("  let pending=false;")
+s=s[:start]+r'''  // No global MutationObserver or repeated seeking: the TV player is CPU-sensitive.
+  function tick(){
+    try{filter();}catch(_){}
+    setTimeout(tick,adActive?350:1200);
   }
-  if(document.documentElement)observe();else document.addEventListener('DOMContentLoaded',observe,{once:true});
-  setInterval(filter,1100);""","""  // The TV DOM changes constantly. Avoid traversing each newly inserted subtree.
-  let pending=false;
-  function schedule(){if(pending)return;pending=true;setTimeout(()=>{pending=false;filter();},500);}
-  function observe(){
-    style();if(!document.documentElement)return;
-    new MutationObserver(schedule).observe(document.documentElement,{subtree:true,childList:true});
-    filter();
-  }
-  if(document.documentElement)observe();else document.addEventListener('DOMContentLoaded',observe,{once:true});
-  setInterval(filter,1800);
-  // Explicit sponsored labels are only hidden inside known card containers.
+  if(document.documentElement)style();else document.addEventListener('DOMContentLoaded',style,{once:true});
+  tick();
+  // Text fallback for sponsored TV cards whose renderer names vary.
   function hideSponsored(){
-    if(!document.body||document.querySelector('video:not([paused])')&&Array.from(document.querySelectorAll('video')).some(v=>!v.paused&&!v.ended&&v.readyState>=2))return;
-    const cards='ytlr-tile-renderer,ytlr-video-renderer,ytlr-rich-item-renderer,ytlr-compact-video-renderer,ytlr-masthead-renderer,ytlr-video-card-renderer';
-    const labels=document.querySelectorAll('ytlr-ad-badge-renderer,ytlr-sponsored-badge-renderer,ytlr-badge-renderer,[aria-label="Patrocinado"],[aria-label="Sponsored"],[aria-label="Anúncio"],[aria-label="Ad"]');
+    if(!document.body)return;
+    const v=document.querySelector('video');if(v&&!v.paused&&!v.ended)return;
+    const cards='ytlr-tile-renderer,ytlr-video-renderer,ytlr-rich-item-renderer,ytlr-compact-video-renderer,ytlr-masthead-renderer,ytlr-video-card-renderer,ytlr-video-tile-renderer,ytlr-ad-tile-renderer';
+    const labels=document.querySelectorAll('ytlr-ad-badge-renderer,ytlr-sponsored-badge-renderer,ytlr-badge-renderer,[aria-label="Patrocinado"],[aria-label="Sponsored"],[aria-label="Anúncio"]');
     for(const el of labels){
       const label=(el.getAttribute('aria-label')||el.textContent||'').trim();
-      if(!/^(patrocinado|sponsored|an[uú]ncio|ad)$/i.test(label))continue;
+      if(!/^(patrocinado|sponsored|an[uú]ncio|ad)(?:\s*[•·]|$)/i.test(label))continue;
       const card=el.closest(cards);if(card)card.style.setProperty('display','none','important');
     }
   }
-  setInterval(hideSponsored,3500);
-  // Quality is a best-effort player request, never a repeated seek or reload.
-  let desiredQuality='auto', appliedVideo=null, appliedSource='', qualityTimer=0;
+  setInterval(hideSponsored,3000);
+  // Quality remains independent of filtering and defaults to uncapped adaptive playback.
+  let quality='auto', applied=null, timer=0;
   function requestQuality(){
-    if(desiredQuality==='auto'||adActive)return;
-    const v=document.querySelector('video');if(!v)return;
+    if(quality==='auto'||adActive)return;
     const p=document.getElementById('movie_player')||document.querySelector('.html5-video-player');
-    if(!p||typeof p.setPlaybackQualityRange!=='function')return;
-    const src=v.currentSrc||v.src||'';
-    if(appliedVideo===v&&appliedSource===src)return;
-    appliedVideo=v;appliedSource=src;
-    try{p.setPlaybackQualityRange(desiredQuality,desiredQuality);}catch(_){}
+    const v=document.querySelector('video');if(!v||!p||typeof p.setPlaybackQualityRange!=='function'||applied===v)return;
+    try{
+      const levels=typeof p.getAvailableQualityLevels==='function'?p.getAvailableQualityLevels():[];
+      if(!levels.length||levels.indexOf(quality)>=0){p.setPlaybackQualityRange(quality,quality);applied=v;}
+    }catch(_){}
   }
-  function queueQuality(){clearTimeout(qualityTimer);qualityTimer=setTimeout(requestQuality,1000);}
+  function scheduleQuality(){clearTimeout(timer);timer=setTimeout(requestQuality,1200);}
   window.__alSetQuality=function(q){
-    desiredQuality=['large','hd720','auto'].indexOf(q)>=0?q:'auto';appliedVideo=null;appliedSource='';
-    if(desiredQuality==='auto'){
-      const p=document.getElementById('movie_player')||document.querySelector('.html5-video-player');
-      if(p&&typeof p.setPlaybackQualityRange==='function')try{p.setPlaybackQualityRange('auto','auto');}catch(_){}
-    }else queueQuality();
+    const before=quality;quality=['auto','large','hd720','hd1080','hd1440','hd2160'].includes(q)?q:'auto';applied=null;
+    if(quality==='auto'){
+      if(before!=='auto'){const p=document.getElementById('movie_player')||document.querySelector('.html5-video-player');if(p&&typeof p.setPlaybackQualityRange==='function')try{p.setPlaybackQualityRange('auto','auto');}catch(_){}}
+    }else scheduleQuality();
   };
-  document.addEventListener('loadedmetadata',e=>{if(e.target&&e.target.tagName==='VIDEO'){appliedVideo=null;queueQuality();}},true);
-  document.addEventListener('playing',e=>{if(e.target&&e.target.tagName==='VIDEO')queueQuality();},true);""")
-])
-# Keep the four-hour timer, but avoid unnecessary layout scans while playback is active.
-edit(main/"assets/playback.js",[
-("now-lastPromptCheck>=2000","now-lastPromptCheck>=3500"),
-("  function media(){return Array.from(document.querySelectorAll('video,audio'));}","  function media(){return Array.from(document.querySelectorAll('video,audio'));}"),
-])
+  document.addEventListener('loadedmetadata',e=>{if(quality!=='auto'&&e.target.tagName==='VIDEO'){applied=null;scheduleQuality();}},true);
+  document.addEventListener('playing',e=>{if(quality!=='auto'&&e.target.tagName==='VIDEO'&&!applied)scheduleQuality();},true);
+})();
+'''
+f.write_text(s,encoding="utf-8")
+edit(main/"assets/playback.js",[("now-lastPromptCheck>=2000","now-lastPromptCheck>=3500")])
 with (root/"README.md").open("a",encoding="utf-8") as f:
-    f.write("\n## v0.6 – Fire TV\nTela inteira por padrão, margem zero, zoom manual, modo de compatibilidade, player fullscreen, qualidade 720p solicitada quando suportada (opção 480p/automática). Filtro de anúncios patrocinados ampliado; removidos avanços repetidos de vídeo. Teste físico pendente.\n")
+    f.write("\n## v0.6 – Fire TV\nMargem zero, tela inteira, zoom e modo de compatibilidade. Filtro de anúncios com menos trabalho no DOM e sem saltos repetitivos de vídeo. Qualidade automática sem limite fixo; 480p a 4K solicitados quando suportados. Compatibilidade e bloqueio experimental; teste físico pendente.\n")
