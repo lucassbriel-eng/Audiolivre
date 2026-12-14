@@ -1,13 +1,6 @@
 name: Gerar APK TV Livre
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'tvlivre/app/**'
-      - 'tvlivre/settings.gradle'
-      - 'tvlivre/gradle.properties'
-      - '.github/workflows/tvlivre.yml'
 permissions:
   contents: read
 concurrency:
@@ -59,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view tvlivre-v0.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create tvlivre-v0.2 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TV Livre Mobile 0.2 (teste)" --prerelease --notes "Catálogo público pré-carregado, atualização de listas M3U, logos, XMLTV e reconexão automática. Não inclui integração automática com Brazuca Play. Não contém anúncios próprios. Assinatura debug, teste físico pendente."
+          if ! gh release view tvlivre-v0.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create tvlivre-v0.3 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TV Livre Mobile 0.3 (teste)" --prerelease --notes "Importação de catálogos XML estáticos e identificação de repositórios Kodi. Não executa complementos Python nem integra automaticamente Brazuca Play. Não contém anúncios próprios. Assinatura debug, teste físico pendente."
           fi
-          gh release upload tvlivre-v0.2 dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload tvlivre-v0.3 dist/* --clobber --repo "$GITHUB_REPOSITORY"
