@@ -53,13 +53,44 @@ jobs:
           APK=$(find upstream/app/build/outputs/apk/youtube/debug -name '*universal*.apk' -print -quit)
           test -n "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
-          cp "$APK" dist/AudioLivre-Next.apk
+          cp "$APK" dist/AudioLivre-Next-universal.apk
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            APK=$(find upstream/app/build/outputs/apk/youtube/debug -name "*${ABI}*.apk" -print -quit)
+            test -n "$APK"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+            python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); a=sys.argv[2]; assert all(z.getinfo("lib/"+a+"/"+n).compress_type==8 for n in ["libmozglue.so","libxul.so"]); print("Bibliotecas nativas presentes e compactadas:",a)' "$APK" "$ABI"
+            cp "$APK" "dist/AudioLivre-Next-${ABI}.apk"
+          done
           cp upstream/LICENSE dist/LICENSE-GeckoFlux.txt
           cd dist
-          sha256sum AudioLivre-Next.apk > SHA256SUMS.txt
+          sha256sum *.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AudioLivre-Next-ARM64
+          path: |
+            dist/AudioLivre-Next-arm64-v8a.apk
+            dist/LICENSE-GeckoFlux.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AudioLivre-Next-ARM32
+          path: |
+            dist/AudioLivre-Next-armeabi-v7a.apk
+            dist/LICENSE-GeckoFlux.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AudioLivre-Next-x86-64
+          path: |
+            dist/AudioLivre-Next-x86_64.apk
+            dist/LICENSE-GeckoFlux.txt
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: AudioLivre-Next-APK
-          path: dist/
+          path: |
+            dist/AudioLivre-Next-universal.apk
+            dist/LICENSE-GeckoFlux.txt
+            dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30

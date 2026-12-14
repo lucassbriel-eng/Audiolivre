@@ -13,6 +13,9 @@ def change(path, pairs):
     file.write_text(data, encoding="utf-8")
 
 change("app/build.gradle.kts", [
+    ('versionCode = 1', 'versionCode = 2'),
+    ('versionName = "1.0.0"', 'versionName = "1.0.1"'),
+    ('    buildFeatures {', '    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n\n    buildFeatures {'),
     ('applicationId = "com.geckoflux.tube"', 'applicationId = "br.com.audiolivre.next"'),
     ('manifestPlaceholders["appName"] = "GeckoTube"', 'manifestPlaceholders["appName"] = "Áudio Livre Next"'),
 ])
