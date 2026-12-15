@@ -1,0 +1,6 @@
+.tools/
+dist/
+*.apk
+*.rvp
+*.keystore
+*.jks
