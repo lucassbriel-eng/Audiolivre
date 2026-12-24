@@ -1,0 +1,253 @@
+name: Sala
+on:
+  push:
+    branches: [edicao-sala]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Obter fonte SmartTube fixada
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: yuliskov/SmartTube
+          ref: c056940aa7074b767f610992f6b4c1b0c6f49c24
+          path: native-source
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Remover wrappers rejeitados e não utilizados
+        run: |
+          set -euo pipefail
+          rm -f native-source/gradle/wrapper/gradle-wrapper.jar
+          rm -f native-source/exoplayer-amzn-2.10.6/gradle/wrapper/gradle-wrapper.jar
+      - name: Validar wrappers restantes
+        uses: gradle/actions/wrapper-validation@v4
+      - name: Instalar Gradle oficial com verificação SHA-256
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --retry 3 https://services.gradle.org/distributions/gradle-7.5-bin.zip -o "$RUNNER_TEMP/gradle-7.5-bin.zip"
+          echo "cb87f222c5585bd46838ad4db78463a5c5f3d336e5e2b98dc7c0c586527351c2  $RUNNER_TEMP/gradle-7.5-bin.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle-7.5-bin.zip" -d "$RUNNER_TEMP/verified-gradle"
+          "$RUNNER_TEMP/verified-gradle/gradle-7.5/bin/gradle" --version
+      - name: Personalizar AudioLivre TV
+        working-directory: native-source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct, zlib
+          app=Path('smarttubetv')
+          common=Path('common/src/main/java/com/liskovsoft/smartyoutubetv2/common')
+          def replace(path,old,new):
+              s=path.read_text(encoding='utf-8')
+              if s.count(old)!=1: raise RuntimeError(f'Expected one match in {path}: {old}')
+              path.write_text(s.replace(old,new,1),encoding='utf-8')
+          replace(app/'build.gradle','applicationId "app.smarttube.fdroid"','applicationId "br.com.audiolivre.sala"')
+          for folder in (app/'src',Path('common/src')):
+              for p in folder.rglob('*'):
+                  if p.is_file() and p.suffix in ('.xml','.java','.kt'):
+                      s=p.read_text(encoding='utf-8')
+                      if 'app.smarttube.fdroid' in s:
+                          p.write_text(s.replace('app.smarttube.fdroid','br.com.audiolivre.sala'),encoding='utf-8')
+          replace(app/'build.gradle','versionName "32.99"','versionName "32.99-sala"')
+          strings=app/'src/stfdroid/res/values/strings.xml'
+          s=strings.read_text(encoding='utf-8')
+          if 'SmartTube F-Droid' not in s: raise RuntimeError('Unexpected app label')
+          strings.write_text(s.replace('SmartTube F-Droid','YouTube Sala',1).replace('SmartTube F-Droid','YouTube Sala'),encoding='utf-8')
+          data=common/'prefs/PlayerData.java'
+          replace(data,'mBackgroundMode = Helpers.parseInt(split, 7, PlayerEngine.BACKGROUND_MODE_DEFAULT);','mBackgroundMode = Helpers.parseInt(split, 7, PlayerEngine.BACKGROUND_MODE_SOUND);')
+          replace(data,'mSleepTimerHours = Helpers.parseFloat(split, 25, 0);','mSleepTimerHours = Helpers.parseFloat(split, 25, 6);')
+          manifest=app/'src/main/AndroidManifest.xml'
+          import re
+          xml=manifest.read_text()
+          xml=xml.replace('<application','<uses-permission android:name="com.amazon.permission.media.session.voicecommandcontrol"/>\n    <application',1)
+          xml=re.sub(r'(<application\b[^>]*>)',r'\1\n        <meta-data android:name="com.amazon.voice.supports_background_media_session" android:value="true"/>',xml,count=1)
+          manifest.write_text(xml)
+          ctrl=common/'exoplayer/controller/ExoPlayerController.java'
+          replace(ctrl,'@Override\n    public void onPlayerStateChanged(boolean playWhenReady, int playbackState) {',"    private android.media.session.MediaSession fire;\n    private void fireState(boolean play,int state) {\n        if (android.os.Build.VERSION.SDK_INT < 21 || mPlayer==null) return;\n        if (fire==null){\n            fire=new android.media.session.MediaSession(mContext,\"AudioLivreTV\");\n            fire.setCallback(new android.media.session.MediaSession.Callback(){\n                @Override public void onPlay(){setPlayWhenReady(true);}\n                @Override public void onPause(){setPlayWhenReady(false);}\n                @Override public void onStop(){setPlayWhenReady(false);}\n                @Override public void onSkipToNext(){mEventListener.onNextClicked();}\n                @Override public void onSkipToPrevious(){mEventListener.onPreviousClicked();}\n                @Override public void onSeekTo(long pos){if(mPlayer!=null&&mPlayer.isCurrentWindowSeekable())setPositionMs(Math.max(0,Math.min(pos,getDurationMs())));}\n                @Override public void onFastForward(){onSeekTo(getPositionMs()+10000);}\n                @Override public void onRewind(){onSeekTo(getPositionMs()-10000);}\n            },new android.os.Handler(android.os.Looper.getMainLooper()));\n        }\n        boolean seek=mPlayer.isCurrentWindowSeekable()&&getDurationMs()>0;\n        int status=state==Player.STATE_BUFFERING?6:state==Player.STATE_ENDED?1:play?3:2;\n        fire.setPlaybackState(new android.media.session.PlaybackState.Builder()\n            .setActions(567L|(seek?328L:0L)).setState(status,Math.max(0,getPositionMs()),status==3?mPlayer.getPlaybackParameters().speed:0f).build());\n        fire.setActive(state!=Player.STATE_IDLE&&state!=Player.STATE_ENDED);\n    }\n    @Override public void onPlayerStateChanged(boolean playWhenReady, int playbackState) {\n        fireState(playWhenReady,playbackState);")
+          replace(ctrl,'private void releasePlayer() {','private void releasePlayer() {\n        if(fire!=null){fire.release();fire=null;}')
+          replace(ctrl,'public void onPositionDiscontinuity(int reason) {','public void onPositionDiscontinuity(int reason) {\n        if(mPlayer!=null)fireState(mPlayer.getPlayWhenReady(),mPlayer.getPlaybackState());')
+          print('Timer padrão de seis horas:', 'split, 25, 6)' in data.read_text())
+          tv=app/'src/main/java/com/liskovsoft/smartyoutubetv2/tv'
+          prefs=common/'prefs/MainUIData.java'
+          replace(prefs,'mColorSchemeIndex = Helpers.parseInt(split, 3, 1);','mColorSchemeIndex = Helpers.parseInt(split, 3, 3);')
+          replace(prefs,'mVideoGridScale = Helpers.parseFloat(split, 1, 1.0f);','mVideoGridScale = Helpers.parseFloat(split, 1, 1.10f);')
+          replace(prefs,'mIsCardMultilineSubtitleEnabled = Helpers.parseBoolean(split, 16, true);','mIsCardMultilineSubtitleEnabled = Helpers.parseBoolean(split, 16, false);')
+          replace(prefs,'mIsCardTextAutoScrollEnabled = Helpers.parseBoolean(split, 8, true);','mIsCardTextAutoScrollEnabled = Helpers.parseBoolean(split, 8, false);')
+          side=common/'app/presenters/service/SidebarService.java'
+          src=side.read_text()
+          lines=re.findall(r'^        mDefaultSections.put\(.*?;',src,re.M)
+          order=['HOME','SHORTS','SUBSCRIPTIONS','MUSIC','LIVE','SPORTS','GAMING','NEWS','HISTORY','USER_PLAYLISTS','SETTINGS']
+          def rank(line):
+              code=line.split('MediaGroup.TYPE_')[-1].split(')')[0]
+              return order.index(code) if code in order else len(order)
+          assert len(lines)>=15
+          it=iter(sorted(lines,key=rank))
+          src=re.sub(r'^        mDefaultSections.put\(.*?;',lambda m:next(it),src,flags=re.M)
+          src=src.replace('MediaGroup.TYPE_BLOCKED_CHANNELS\n            }','MediaGroup.TYPE_BLOCKED_CHANNELS, MediaGroup.TYPE_KIDS_HOME, MediaGroup.TYPE_MY_VIDEOS, MediaGroup.TYPE_CHANNEL_UPLOADS\n            }')
+          side.write_text(src)
+          browse=tv/'ui/browse/BrowseFragment.java'
+          replace(browse,'setBrandColor(ContextCompat.getColor(getContext(), brandColorRes));','setBrandColor(0xff101010);')
+          header=tv/'presenter/IconHeaderItemPresenter.java'
+          replace(header,'view.setAlpha(mUnselectedAlpha);','view.setAlpha(0.85f);')
+          replace(header,'label.setText(headerItem.getName());','''label.setText(headerItem.getName());
+                      label.setTextColor(0xfff5f5f5);
+                      label.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
+                      label.setTextSize(15);''')
+          replace(header,'''holder.view.setAlpha(mUnselectedAlpha + holder.getSelectLevel() *
+                          (1.0f - mUnselectedAlpha));''','''android.view.View rail = holder.view;
+                  boolean active = holder.getSelectLevel() > .5f;
+                  float density = rail.getResources().getDisplayMetrics().density;
+                  android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+                  pill.setCornerRadius(25*density);
+                  pill.setColor(active ? 0xfffafafa : 0x00000000);
+                  rail.setBackground(pill);
+                  rail.setAlpha(active ? 1f : .88f);
+                  TextView label = rail.findViewById(R.id.header_label);
+                  if (label != null) label.setTextColor(active ? 0xff101010 : 0xffededed);
+                  ImageView image = rail.findViewById(R.id.header_icon);
+                  if (image != null && mIconUrl == null) image.setColorFilter(active ? 0xff141414 : 0xffeeeeee);''')
+          layout=app/'src/main/res/layout/icon_header_item.xml'
+          replace(layout,'android:layout_height="match_parent"','android:layout_height="43dp" android:gravity="center_vertical" android:paddingStart="12dp" android:paddingEnd="8dp"')
+          layout.write_text(layout.read_text().replace('32dp','23dp').replace('3dp"\n        android:layout_marginStart','0dp"\n        android:layout_marginStart'))
+          cards=tv/'presenter/VideoCardPresenter.java'
+          replace(cards,'int backgroundColor = selected ? mSelectedBackgroundColor : mDefaultBackgroundColor;', '''int backgroundColor = selected ? 0xff282828 : 0xff101010;
+                  float unit = view.getResources().getDisplayMetrics().density;
+                  if (android.os.Build.VERSION.SDK_INT >= 23) {
+                      android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+                      ring.setColor(0);
+                      ring.setCornerRadius(11*unit);
+                      ring.setStroke(Math.max(2, Math.round(2.6f*unit)), selected ? 0xffffffff : 0);
+                      view.setForeground(ring);
+                      view.setOutlineProvider(new android.view.ViewOutlineProvider(){
+                          @Override public void getOutline(View v, android.graphics.Outline o) {
+                              o.setRoundRect(0,0,v.getWidth(),v.getHeight(),11*unit);
+                          }
+                      });
+                      view.setClipToOutline(true);
+                  }''')
+          replace(cards,'titleText.setTextColor(textColor);','''titleText.setTextColor(0xfffafafa);
+                      titleText.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
+                      titleText.setTextSize(15);
+                      titleText.setEllipsize(android.text.TextUtils.TruncateAt.END);''')
+          replace(cards,'contentText.setTextColor(textColor);','''contentText.setTextColor(selected ? 0xffe0e0e0 : 0xffaaaaaa);
+                      contentText.setTextSize(12);''')
+          replace(cards,'cardView.setBackgroundColor(mDefaultBackgroundColor);','cardView.setBackgroundColor(0xff101010);')
+          for fn in ('progress_bar_red.xml','progress_bar_grey.xml','progress_bar_semi_red.xml'):
+              path=app/'src/main/res/drawable'/fn
+              if path.exists():
+                  a=path.read_text()
+                  a=re.sub(r'(<clip>\s*<shape>\s*<solid android:color=")[^"]+',r'\g<1>#FFFF0033',a)
+                  path.write_text(a)
+          
+          def png(w,h):
+              rows=[]
+              for y in range(h):
+                  row=bytearray([0])
+                  for x in range(w):
+                      u=(x-w/2)/min(w,h);v=(y-h/2)/min(w,h)
+                      c=(15,15,15)
+                      if max(0,abs(u)-.31)**2+max(0,abs(v)-.165)**2<=.126**2: c=(255,0,51)
+                      if -.093<=u<=.169 and abs(v)<=.148*(.169-u)/.262: c=(255,255,255)
+                      row.extend(c)
+                  rows.append(bytes(row))
+              def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+              return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows),9))+chunk(b'IEND',b'')
+          res=app/'src/stfdroid/res'
+          for name,w,h in [('app_icon',192,192),('app_icon_alt',192,192),('app_banner',320,180)]:
+              matches=list(res.glob('mipmap*/'+name+'.*'))
+              for p in matches:
+                  if p.suffix=='.png': p.write_bytes(png(w,h))
+              if not matches:
+                  p=res/'mipmap-nodpi'/(name+'.png')
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(png(w,h))
+          PY
+      - name: Compilar cliente nativo
+        working-directory: native-source
+        run: '"$RUNNER_TEMP/verified-gradle/gradle-7.5/bin/gradle" :smarttubetv:assembleStfdroidDebug --no-daemon --stacktrace'
+      - name: Validar e preparar APK universal
+        run: |
+          set -euo pipefail
+          apk="$(find native-source/smarttubetv/build/outputs/apk/stfdroid/debug -name '*universal*.apk' -type f -print -quit)"
+          test -n "$apk"
+          mkdir -p dist
+          cp "$apk" dist/YouTube-Sala.apk
+          cp native-source/LICENSE dist/LICENSE-SmartTube.txt
+          printf '%s\n' 'Áudio Livre Voz 32.99 — adaptação independente de SmartTube (MIT).' 'Fonte: https://github.com/yuliskov/SmartTube/tree/c056940aa7074b767f610992f6b4c1b0c6f49c24' 'Build experimental, assinatura debug temporária. Não é o YouTube oficial.' 'Timer nativo: seis horas sem interação; ajuste no menu do player.' > dist/ORIGEM.txt
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$signer" verify --verbose --print-certs dist/YouTube-Sala.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions dist/YouTube-Sala.apk | grep voicecommandcontrol
+          unzip -tq dist/YouTube-Sala.apk
+          (cd dist && sha256sum YouTube-Sala.apk > SHA256SUMS.txt)
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/YouTube-Sala.apk | grep "^application-label:'YouTube Sala'$"
+          unzip -Z1 dist/YouTube-Sala.apk | grep -E '(app_icon|app_banner).*png'
+      - name: Testar
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          image="system-images;android-30;default;x86_64"
+          sdkmanager "$image" "emulator" >/dev/null
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd -n radio -k "$image" --device pixel --force <<< no
+          if [ ! -f "$ANDROID_AVD_HOME/radio.ini" ]; then
+            ini="$(find "$HOME" -type f -name radio.ini -print -quit)"
+            test -n "$ini"
+            export ANDROID_AVD_HOME="$(dirname "$ini")"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -w radio
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd radio -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader_indirect -camera-back none > /tmp/emu.log 2>&1 &
+          pid=$!
+
+          timeout 90 adb wait-for-device || { tail /tmp/emu.log; exit 1; }
+          timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell wm size 1920x1080
+          adb shell wm density 240
+          adb install dist/YouTube-Sala.apk
+          adb shell monkey -p br.com.audiolivre.sala -c android.intent.category.LEANBACK_LAUNCHER 1 || adb shell monkey -p br.com.audiolivre.sala 1
+          sleep 7
+          adb shell input keyevent 21 20 20 19 22
+          sleep 4
+          adb shell uiautomator dump /sdcard/home.xml || true
+          adb exec-out cat /sdcard/home.xml | grep -o 'text="[^"]*"' | head -25 || true
+          adb shell dumpsys window | grep mCurrentFocus | grep audiolivre
+          adb shell am start -W -a android.intent.action.VIEW -d 'https://www.youtube.com/results?search_query=louvores' -p br.com.audiolivre.sala
+          sleep 6
+          adb logcat -b crash -d | head -35
+          adb shell dumpsys window | grep mCurrentFocus | grep audiolivre
+      - name: Salvar APK de teste
+        uses: actions/upload-artifact@v4
+        with:
+          name: AudioLivre-native-32.99
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/edicao-sala'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AudioLivre-native-32.99
+          path: dist
+      - name: Publicar versão nativa experimental separada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view youtube-sala-3299 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create youtube-sala-3299 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "YouTube Sala • SmartTube 32.99s" --prerelease --notes "Cliente nativo baseado no SmartTube. Compilado do código-fonte fixado. APK de teste; funcionamento no Fire TV ainda não validado. Instala separadamente da versão anterior."
+          fi
+          gh release upload youtube-sala-3299 dist/* --clobber --repo "$GITHUB_REPOSITORY"
