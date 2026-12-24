@@ -1,7 +1,7 @@
 name: Sala
 on:
   push:
-    branches: [edicao-sala]
+    branches: [espaco-450]
 permissions:
   contents: read
 jobs:
@@ -9,6 +9,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: custom
+          persist-credentials: false
       - name: Obter fonte SmartTube fixada
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
@@ -54,7 +58,7 @@ jobs:
                       s=p.read_text(encoding='utf-8')
                       if 'app.smarttube.fdroid' in s:
                           p.write_text(s.replace('app.smarttube.fdroid','br.com.audiolivre.salafluida'),encoding='utf-8')
-          replace(app/'build.gradle','versionName "32.99"','versionName "32.99-sala2"')
+          replace(app/'build.gradle','versionName "32.99"','versionName "32.99-sala2.1"')
           strings=app/'src/stfdroid/res/values/strings.xml'
           s=strings.read_text(encoding='utf-8')
           if 'SmartTube F-Droid' not in s: raise RuntimeError('Unexpected app label')
@@ -195,6 +199,21 @@ jobs:
                   p=res/'mipmap-nodpi'/(name+'.png')
                   p.parent.mkdir(parents=True,exist_ok=True)
                   p.write_bytes(png(w,h))
+          dest=tv/'ui/browse/BrowseActivity.java'
+          dest.with_name('Espaco.java').write_text(Path('../custom/Espaco.java').read_text())
+          replace(dest,'super.onCreate(savedInstanceState);','super.onCreate(savedInstanceState); Espaco.check(this,false);')
+          dest.write_text(dest.read_text().rstrip()[:-1]+'''
+              @Override public boolean dispatchKeyEvent(android.view.KeyEvent e){
+                  return Espaco.menu(this,e) || super.dispatchKeyEvent(e);
+              }
+              @Override public void onStop(){
+                  super.onStop();
+                  Espaco.check(this,false);
+              }
+          }
+          ''')
+          glide=tv/'util/GlideCachingModule.java'
+          replace(glide,'Factory(context, CACHE_SIZE)','Factory(context, context.getCacheDir().getUsableSpace()<1000000000L ? 2000000L : 10000000L)')
           PY
       - name: Compilar cliente nativo
         working-directory: native-source
@@ -205,16 +224,16 @@ jobs:
           apk="$(find native-source/smarttubetv/build/outputs/apk/stfdroid/debug -name '*universal*.apk' -type f -print -quit)"
           test -n "$apk"
           mkdir -p dist
-          cp "$apk" dist/YouTube-Sala-2.apk
+          cp "$apk" dist/YouTube-Sala-450.apk
           cp native-source/LICENSE dist/LICENSE-SmartTube.txt
           printf '%s\n' 'Áudio Livre Voz 32.99 — adaptação independente de SmartTube (MIT).' 'Fonte: https://github.com/yuliskov/SmartTube/tree/c056940aa7074b767f610992f6b4c1b0c6f49c24' 'Build experimental, assinatura debug temporária. Não é o YouTube oficial.' 'Timer nativo: seis horas sem interação; ajuste no menu do player.' > dist/ORIGEM.txt
           signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          "$signer" verify --verbose --print-certs dist/YouTube-Sala-2.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions dist/YouTube-Sala-2.apk | grep voicecommandcontrol
-          unzip -tq dist/YouTube-Sala-2.apk
-          (cd dist && sha256sum YouTube-Sala-2.apk > SHA256SUMS.txt)
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/YouTube-Sala-2.apk | grep "^application-label:'YouTube Sala 2'$"
-          unzip -Z1 dist/YouTube-Sala-2.apk | grep -E '(app_icon|app_banner).*png'
+          "$signer" verify --verbose --print-certs dist/YouTube-Sala-450.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions dist/YouTube-Sala-450.apk | grep voicecommandcontrol
+          unzip -tq dist/YouTube-Sala-450.apk
+          (cd dist && sha256sum YouTube-Sala-450.apk > SHA256SUMS.txt)
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/YouTube-Sala-450.apk | grep "^application-label:'YouTube Sala 2'$"
+          unzip -Z1 dist/YouTube-Sala-450.apk | grep -E '(app_icon|app_banner).*png'
       - name: Testar
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
@@ -242,26 +261,15 @@ jobs:
           adb shell input keyevent 82
           adb shell wm size 1920x1080
           adb shell wm density 240
-          curl -fsSL --retry 2 https://github.com/lucassbriel-eng/Audiolivre/releases/download/youtube-sala-3299/YouTube-Sala.apk -o /tmp/previous.apk
-          adb install /tmp/previous.apk
-          adb install dist/YouTube-Sala-2.apk
-          function measure() {
-            pkg="$1"
-            adb shell am force-stop "$pkg"
-            adb shell monkey -p "$pkg" -c android.intent.category.LEANBACK_LAUNCHER 1
-            sleep 12
-            adb shell dumpsys window | grep mCurrentFocus | grep "$pkg"
-            adb shell dumpsys gfxinfo "$pkg" reset >/dev/null
-            adb shell 'for k in 21 20 20 19 19 22 22 22 21 20 22 21 19 21 20 19 22 22 21 21; do input keyevent $k; sleep 0.18; done'
-            sleep 1
-            echo "MEDIDA $pkg"
-            adb shell dumpsys gfxinfo "$pkg" | grep -E 'Total frames|Janky frames|percentile|Missed Vsync' | head -10 || true
-            adb shell am force-stop "$pkg"
-          }
-          measure br.com.audiolivre.sala
-          measure br.com.audiolivre.salafluida
+          adb install dist/YouTube-Sala-450.apk
           adb shell monkey -p br.com.audiolivre.salafluida -c android.intent.category.LEANBACK_LAUNCHER 1 || adb shell monkey -p br.com.audiolivre.salafluida 1
-          sleep 7
+          sleep 14
+          adb logcat -d -s EspacoTV | grep 'meta=300'
+          adb shell input keyevent --longpress 82
+          sleep 2
+          adb shell uiautomator dump /sdcard/menu.xml || true
+          adb exec-out cat /sdcard/menu.xml | grep -o 'Armazenamento' || true
+          adb shell input keyevent 4
           adb shell input keyevent 21 20 20 19 22
           sleep 4
           adb shell uiautomator dump /sdcard/home.xml || true
@@ -280,7 +288,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-24.04
-    if: github.ref == 'refs/heads/edicao-sala'
+    if: github.ref == 'refs/heads/espaco-450'
     permissions:
       contents: write
     steps:
@@ -292,7 +300,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view youtube-sala-2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create youtube-sala-2 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "YouTube Sala 2 • SmartTube 32.99s" --prerelease --notes "Cliente nativo baseado no SmartTube. Compilado do código-fonte fixado. APK de teste; funcionamento no Fire TV ainda não validado. Instala separadamente da versão anterior."
+          if ! gh release view youtube-sala-450 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create youtube-sala-450 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "YouTube Sala 2 • SmartTube 32.99s" --prerelease --notes "Cliente nativo baseado no SmartTube. Compilado do código-fonte fixado. APK de teste; funcionamento no Fire TV ainda não validado. Mesmo pacote e nova assinatura de teste."
           fi
-          gh release upload youtube-sala-2 dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload youtube-sala-450 dist/* --clobber --repo "$GITHUB_REPOSITORY"
