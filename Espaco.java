@@ -51,17 +51,17 @@ public final class Espaco {
                 Context c=a.getApplicationContext();
                 File dir=c.getCacheDir();
                 long cache=bytes(dir);
-                long total=-1;
+                long total=new File(c.getApplicationInfo().sourceDir).length()+cache;
                 if(android.os.Build.VERSION.SDK_INT>=26)try{
                     android.app.usage.StorageStats st=c.getSystemService(android.app.usage.StorageStatsManager.class)
                       .queryStatsForUid(android.os.storage.StorageManager.UUID_DEFAULT,android.os.Process.myUid());
-                    total=st.getAppBytes()+st.getDataBytes();
+                    total=Math.max(new File(c.getApplicationInfo().sourceDir).length(),st.getAppBytes())+st.getDataBytes();
                     cache=Math.max(cache,st.getCacheBytes());
                 }catch(Exception ignored){}
                 long free=dir.getUsableSpace();
                 boolean low=free>0 && free<1000*MB;
                 boolean clean=manual || cache>10*MB || (low && cache>MB) || (total>META*MB && cache>MB);
-                android.util.Log.i("EspacoTV","meta="+META+" total="+total+" cache="+cache+" limpar="+clean);
+                android.util.Log.w("EspacoTV","meta="+META+" total="+total+" cache="+cache+" limpar="+clean);
                 if(!clean) return;
                 com.bumptech.glide.Glide.get(c).clearDiskCache();
             } catch(Exception error){android.util.Log.w("EspacoTV","Falha na limpeza",error);}
