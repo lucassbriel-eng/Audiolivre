@@ -18,12 +18,7 @@ public final class Espaco {
             if(e.getRepeatCount()==0) held=e.getEventTime();
             if(e.getRepeatCount()==1 && held>=0){
                 held=-2;
-                new AlertDialog.Builder(a).setTitle("Armazenamento")
-                    .setMessage("Meta deste app de "+META+" MB. Limpar o cache agora? Seus dados pessoais serão mantidos.")
-                    .setNegativeButton("Cancelar",null)
-                    .setPositiveButton("Limpar",new android.content.DialogInterface.OnClickListener(){
-                        public void onClick(android.content.DialogInterface d,int which){ check(a,true ); }
-                    }).show();
+                SalaMenu.open(a);
             }
             return true;
         }
