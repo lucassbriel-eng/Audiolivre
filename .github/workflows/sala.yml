@@ -103,11 +103,13 @@ jobs:
           sleep 2
           adb shell uiautomator dump /sdcard/menu.xml
           adb exec-out cat /sdcard/menu.xml | grep -o 'Qualidade de vídeo'
-          adb shell input keyevent 23
+          adb exec-out cat /sdcard/menu.xml | grep -o 'text="[^"]*"' | head -20 || true
+          adb shell input keyevent 19 23
           sleep 2
           adb shell uiautomator dump /sdcard/qualidade.xml
+          adb exec-out cat /sdcard/qualidade.xml | grep -o 'text="[^"]*"' | head -20 || true
           adb exec-out cat /sdcard/qualidade.xml | grep -o '720p'
-          adb shell input keyevent 20 20 23
+          adb shell input keyevent 19 20 20 23
           sleep 2
           adb shell run-as br.com.audiolivre.salatres cat shared_prefs/sala3.xml | grep '720p'
           adb shell input keyevent 21 20 20 19 22

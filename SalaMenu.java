@@ -13,7 +13,7 @@ final class SalaMenu {
     static void open(final Activity a) {
         final PlayerData data=PlayerData.instance(a);
         final String[] choices={"Qualidade de vídeo","Tamanho das legendas","Temporizador","Tamanho dos cartões","Diagnóstico de reprodução","Armazenamento"};
-        new AlertDialog.Builder(a).setTitle("YouTube Sala 3").setItems(choices,(d,i)->{
+        select(a,"YouTube Sala 3",choices,i->{
             switch(i){
                 case 0: quality(a,data);break;
                 case 1: select(a,"Tamanho das legendas",new String[]{"80%","100%","125%","150%","175%"},n->{
@@ -33,11 +33,17 @@ final class SalaMenu {
                     .setMessage("Limpar miniaturas em cache? Contas e preferências serão mantidas. Meta de armazenamento do app: 300 MB.")
                     .setNegativeButton("Cancelar",null).setPositiveButton("Limpar",(dlg,j)->Espaco.check(a,true)).show();break;
             }
-        }).show();
+        });
     }
     interface Choice {void run(int i);}
     static void select(Activity a,String title,String[] labels,Choice callback){
-        new AlertDialog.Builder(a).setTitle(title).setItems(labels,(d,i)->callback.run(i)).show();
+        AlertDialog dlg=new AlertDialog.Builder(a).setTitle(title).setItems(labels,(d,i)->callback.run(i)).create();
+        dlg.setOnShowListener(ignored->{
+            android.widget.ListView list=dlg.getListView();
+            list.requestFocusFromTouch();
+            list.setSelection(0);
+        });
+        dlg.show();
     }
     static void note(Activity a,String s){Toast.makeText(a,s,Toast.LENGTH_SHORT).show();}
     static void quality(Activity a,PlayerData data){
